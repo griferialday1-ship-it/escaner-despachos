@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Escáner de despachos</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/html5-qrcode/2.3.8/html5-qrcode.min.js"></script>
+<style>
+  body{font-family:system-ui,sans-serif;margin:0;padding:12px;background:#f4f4f4;color:#222}
+  h1{font-size:18px;margin:0 0 10px}
+  #reader{width:100%;max-width:480px;margin:0 auto;background:#000;border-radius:10px;overflow:hidden}
+  #estado{max-width:480px;margin:12px auto;padding:14px;border-radius:10px;text-align:center;font-weight:600;background:#fff}
+  .ok{background:#d9f7d9!important;color:#116611}
+  .dup{background:#fff3cd!important;color:#7a5b00}
+  .err{background:#ffd9d9!important;color:#8a1111}
+  .caja{max-width:480px;margin:10px auto}
+  input,button{font-size:16px;padding:10px;border-radius:8px;border:1px solid #bbb;box-sizing:border-box}
+  input{width:100%;margin-bottom:6px}
+  button{background:#2d6cdf;color:#fff;border:0;width:100%}
+  #hist{list-style:none;padding:0;margin:0}
+  #hist li{background:#fff;padding:8px 10px;margin-bottom:4px;border-radius:6px;font-size:14px}
+  details{background:#fff;border-radius:8px;padding:8px 10px}
+</style>
+</head>
+<body>
+<h1>📦 Escáner de despachos</h1>
+
+<div class="caja">
+  <details id="config">
+    <summary>Configuración</summary>
+    <p style="font-size:13px">URL de la aplicación web (Apps Script) y tu clave. Se guardan solo en este celular.</p>
+    <input id="url" placeholder="https://script.google.com/macros/s/.../exec">
+    <input id="clave" placeholder="Clave" type="password">
+    <button onclick="guardar()">Guardar</button>
+  </details>
+</div>
+
+<div id="reader"></div>
+<div id="estado">Apunta la cámara a la etiqueta</div>
+
+<div class="caja">
+  <input id="manual" placeholder="O escribe / pega el Nº de envío" inputmode="numeric">
+  <button onclick="enviar(document.getElementById('manual').value)">Registrar manualmente</button>
+</div>
+
+<div class="caja"><ul id="hist"></ul></div>
+
+<script>
+let ultimo = '', ultimoT = 0, scanner;
+const $ = id => document.getElementById(id);
+
+function cfg(){
+  try { return { url: localStorage.getItem('url') || '', clave: localStorage.getItem('clave') || '' }; }
+  catch(e){ return { url:'', clave:'' }; }
+}
+function guardar(){
+  try {
+    localStorage.setItem('url', $('url').value.trim());
+    localStorage.setItem('clave', $('clave').value.trim());
+  } catch(e){}
+  $('config').open = false;
+  mostrar('Configuración guardada', '');
+}
+function mostrar(txt, clase){ const e = $('estado'); e.textContent = txt; e.className = clase || ''; e.id = 'estado'; }
+function pitido(){
+  try {
+    const c = new (window.AudioContext || window.webkitAudioContext)();
+    const o = c.createOscillator(); o.frequency.value = 880; o.connect(c.destination);
+    o.start(); setTimeout(() => { o.stop(); c.close(); }, 120);
+  } catch(e){}
+  if (navigator.vibrate) navigator.vibrate(100);
+}
+function agregarHist(txt, clase){
+  const li = document.createElement('li'); li.textContent = txt; li.className = clase;
+  $('hist').prepend(li);
+  while ($('hist').children.length > 15) $('hist').lastChild.remove();
+}
+
+async function enviar(codigo){
+  codigo = String(codigo || '').trim();
+  if (!codigo) return;
+  const { url, clave } = cfg();
+  if (!url || !clave){ $('config').open = true; mostrar('Falta configurar URL y clave', 'err'); return; }
+  mostrar('Registrando...', '');
+  try {
+    const r = await fetch(url + '?clave=' + encodeURIComponent(clave) + '&codigo=' + encodeURIComponent(codigo));
+    const d = await r.json();
+    pitido();
+    if (!d.ok){ mostrar('❌ ' + d.msg, 'err'); agregarHist('❌ ' + d.msg, 'err'); return; }
+    if (d.estado === 'duplicado'){ mostrar('⚠️ ' + d.id + ' — ' + d.msg, 'dup'); agregarHist('⚠️ ' + d.id + ' (duplicado)', 'dup'); }
+    else { mostrar('✅ ' + d.id + ' — ' + d.msg, 'ok'); agregarHist('✅ ' + d.id, 'ok'); }
+    $('manual').value = '';
+  } catch(e){
+    mostrar('❌ No se pudo conectar. Revisa la URL y tu internet.', 'err');
+  }
+}
+
+function alLeer(texto){
+  const ahora = Date.now();
+  if (texto === ultimo && ahora - ultimoT < 4000) return; // evita lecturas repetidas
+  ultimo = texto; ultimoT = ahora;
+  enviar(texto);
+}
+
+window.onload = () => {
+  const c = cfg(); $('url').value = c.url; $('clave').value = c.clave;
+  if (!c.url || !c.clave) $('config').open = true;
+  scanner = new Html5Qrcode('reader');
+  const f = Html5QrcodeSupportedFormats;
+  scanner.start(
+    { facingMode: 'environment' },
+    { fps: 10, qrbox: { width: 260, height: 260 },
+      formatsToSupport: [f.QR_CODE, f.CODE_128, f.CODE_39, f.EAN_13, f.ITF] },
+    alLeer,
+    () => {}
+  ).catch(() => mostrar('No se pudo abrir la cámara. Da permiso en el navegador.', 'err'));
+};
+</script>
+</body>
+</html>
